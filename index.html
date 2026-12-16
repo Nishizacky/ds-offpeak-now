@@ -48,13 +48,47 @@
 
   .data-status{
     font-size:11px; color:var(--muted);
-    display:flex; align-items:center; gap:6px;
-    padding:0 4px;
+    display:flex; align-items:center; gap:6px; padding:0 4px;
   }
   .data-dot{width:7px;height:7px;border-radius:50%;display:inline-block}
   .data-dot.live{background:var(--green)}
   .data-dot.fallback{background:var(--amber)}
   .data-dot.loading{background:var(--muted)}
+
+  /* ---- 24時間バー ---- */
+  .timeline-card{
+    background:var(--card); border:1px solid var(--border);
+    border-radius:16px; padding:16px;
+  }
+  .timeline-title{font-size:13px;font-weight:600;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center}
+  .timeline-title small{font-weight:400;color:var(--muted);font-size:11px}
+  .timeline-bar{
+    display:flex; width:100%; height:34px;
+    border-radius:8px; overflow:hidden;
+    background:var(--card2);
+  }
+  .seg{height:100%; position:relative; transition:width .3s}
+  .seg.off{background:var(--green)}
+  .seg.peak{background:#4b5263}
+  .seg.now{
+    box-shadow:inset 0 0 0 2px var(--accent);
+  }
+  .now-marker{
+    position:absolute; top:0; bottom:0; width:2px;
+    background:var(--accent); z-index:2;
+  }
+  .timeline-labels{
+    display:flex; justify-content:space-between;
+    font-size:10px; color:var(--muted);
+    margin-top:6px; font-variant-numeric:tabular-nums;
+  }
+  .timeline-legend{
+    display:flex; gap:14px; margin-top:10px; font-size:11px; color:var(--muted);
+  }
+  .t-legend-item{display:flex;align-items:center;gap:5px}
+  .t-dot{width:11px;height:11px;border-radius:3px;display:inline-block}
+  .t-dot.off{background:var(--green)}
+  .t-dot.peak{background:#4b5263}
 
   .rules{
     background:var(--card); border:1px solid var(--border);
@@ -128,6 +162,23 @@
     <span id="dataText">祝日データを読み込み中…</span>
   </div>
 
+  <!-- 24時間タイムライン -->
+  <section class="timeline-card">
+    <div class="timeline-title">
+      これから24時間 <small>今 → 24時間後</small>
+    </div>
+    <div class="timeline-bar" id="timelineBar"></div>
+    <div class="timeline-labels">
+      <span id="tlStart">—</span>
+      <span id="tlMid">—</span>
+      <span id="tlEnd">—</span>
+    </div>
+    <div class="timeline-legend">
+      <span class="t-legend-item"><i class="t-dot off"></i>オフピーク（半額）</span>
+      <span class="t-legend-item"><i class="t-dot peak"></i>ピーク（通常料金）</span>
+    </div>
+  </section>
+
   <section class="rules">
     <div><b>ピーク（通常料金）</b>：平日 <b>10:00–13:00</b> / <b>15:00–19:00</b>（JST）</div>
     <div><b>オフピーク（半額）</b>：上記以外の時間・週末・中国の法定休日は終日</div>
@@ -159,10 +210,9 @@
 
   const DOW = ['日','月','火','水','木','金','土'];
   const JST_OFFSET = 9 * 3600 * 1000;
+  const DAY_MS = 24 * 3600 * 1000;
 
-  // ---------- 内蔵フォールバックデータ（NateScarlet/holiday-cn 2025-2026） ----------
   const FALLBACK_DAYS = [
-    // 2025
     {date:"2025-01-01",isOffDay:true},{date:"2025-01-26",isOffDay:false},{date:"2025-01-28",isOffDay:true},
     {date:"2025-01-29",isOffDay:true},{date:"2025-01-30",isOffDay:true},{date:"2025-01-31",isOffDay:true},
     {date:"2025-02-01",isOffDay:true},{date:"2025-02-02",isOffDay:true},{date:"2025-02-03",isOffDay:true},
@@ -174,7 +224,6 @@
     {date:"2025-09-28",isOffDay:false},{date:"2025-10-01",isOffDay:true},{date:"2025-10-02",isOffDay:true},
     {date:"2025-10-03",isOffDay:true},{date:"2025-10-04",isOffDay:true},{date:"2025-10-05",isOffDay:true},
     {date:"2025-10-06",isOffDay:true},{date:"2025-10-07",isOffDay:true},{date:"2025-10-08",isOffDay:true},
-    // 2026
     {date:"2026-01-01",isOffDay:true},{date:"2026-01-02",isOffDay:true},{date:"2026-01-03",isOffDay:true},
     {date:"2026-01-04",isOffDay:false},{date:"2026-02-14",isOffDay:false},{date:"2026-02-15",isOffDay:true},
     {date:"2026-02-16",isOffDay:true},{date:"2026-02-17",isOffDay:true},{date:"2026-02-18",isOffDay:true},
@@ -190,9 +239,8 @@
     {date:"2026-10-06",isOffDay:true},{date:"2026-10-07",isOffDay:true}
   ];
 
-  // holidayMap: "YYYY-MM-DD" -> isOffDay (true=休み / false=調休上班)
   let holidayMap = new Map();
-  let dataSource = 'loading'; // 'live' | 'fallback'
+  let dataSource = 'loading';
 
   function pad(n){ return String(n).padStart(2,'0'); }
 
@@ -206,7 +254,6 @@
 
   function dateKey(y, m, d){ return y + '-' + pad(m+1) + '-' + pad(d); }
 
-  // 祝日データ取得
   async function loadHolidays(){
     const now = new Date();
     const jst = jstParts(now);
@@ -255,7 +302,6 @@
     }
   }
 
-  // ---------- 判定ロジック ----------
   function isFullOffDay(date){
     const p = jstParts(date);
     const key = dateKey(p.y, p.m, p.d);
@@ -288,6 +334,53 @@
     if (h > 0) return h + '時間 ' + m + '分';
     if (m > 0) return m + '分 ' + s + '秒';
     return s + '秒';
+  }
+
+  // ---------- 24時間タイムライン ----------
+  function renderTimeline(now){
+    const bar = document.getElementById('timelineBar');
+    bar.innerHTML = '';
+
+    const start = now.getTime();
+    const end = start + DAY_MS;
+
+    // 1分刻みで状態をサンプリングし、連続する同一状態をセグメント化
+    const segs = [];
+    let curState = null;
+    let segStart = start;
+
+    for (let t = start; t <= end; t += 60000){
+      const state = isPeak(new Date(t)) ? 'peak' : 'off';
+      if (state !== curState){
+        if (curState !== null){
+          segs.push({ state: curState, from: segStart, to: t });
+        }
+        curState = state;
+        segStart = t;
+      }
+    }
+    if (curState !== null) segs.push({ state: curState, from: segStart, to: end });
+
+    segs.forEach(seg => {
+      const div = document.createElement('div');
+      div.className = 'seg ' + seg.state;
+      div.style.width = ((seg.to - seg.from) / DAY_MS * 100) + '%';
+      bar.appendChild(div);
+    });
+
+    // 現在位置マーカー（左端）
+    const marker = document.createElement('div');
+    marker.className = 'now-marker';
+    marker.style.left = '0%';
+    bar.appendChild(marker);
+
+    // ラベル
+    const p0 = jstParts(new Date(start));
+    const pMid = jstParts(new Date(start + DAY_MS / 2));
+    const pEnd = jstParts(new Date(end));
+    document.getElementById('tlStart').textContent = pad(p0.h) + ':' + pad(p0.mi);
+    document.getElementById('tlMid').textContent = pad(pMid.h) + ':' + pad(pMid.mi);
+    document.getElementById('tlEnd').textContent = pad(pEnd.h) + ':' + pad(pEnd.mi);
   }
 
   // ---------- カレンダー ----------
@@ -334,6 +427,8 @@
   });
 
   // ---------- メインループ ----------
+  let lastTimelineMinute = -1;
+
   function tick(){
     const now = new Date();
     const p = jstParts(now);
@@ -342,9 +437,7 @@
       p.y + '年' + (p.m + 1) + '月' + p.d + '日（' + DOW[p.dow] + '） ' +
       pad(p.h) + ':' + pad(p.mi) + ':' + pad(p.s) + ' JST';
 
-    if (dataSource === 'loading'){
-      // 読み込み中はそのまま待機
-    } else {
+    if (dataSource !== 'loading'){
       const peak = isPeak(now);
       const card  = document.getElementById('statusCard');
       const badge = document.getElementById('statusBadge');
@@ -376,6 +469,13 @@
         }
         document.getElementById('nextTime').textContent = label;
       }
+
+      // タイムラインは分が変わった時だけ再描画
+      const curMinute = Math.floor(now.getTime() / 60000);
+      if (curMinute !== lastTimelineMinute){
+        lastTimelineMinute = curMinute;
+        renderTimeline(now);
+      }
     }
 
     const todayKey = dateKey(p.y, p.m, p.d);
@@ -385,7 +485,6 @@
     }
   }
 
-  // 初期化
   (async function init(){
     const p = jstParts(new Date());
     calY = p.y; calM = p.m;
@@ -393,7 +492,6 @@
 
     await loadHolidays();
 
-    // データ取得完了後に状態を更新
     tick();
     setInterval(tick, 1000);
   })();
