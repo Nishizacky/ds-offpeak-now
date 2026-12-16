@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DeepSeek Off-Peak 判定</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#0e1016; --card:#161a24; --card2:#1c2130;
+    --text:#e8eaf0; --muted:#8a92a6;
+    --green:#22c55e; --green-bg:rgba(34,197,94,.15);
+    --red:#ef4444; --red-bg:rgba(239,68,68,.15);
+    --border:#262b38; --accent:#3b82f6;
+    --amber:#f59e0b; --amber-bg:rgba(245,158,11,.15);
+  }
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;
+    min-height:100vh; display:flex; justify-content:center;
+    padding:24px 16px 48px; -webkit-font-smoothing:antialiased;
+  }
+  .app{width:100%;max-width:460px;display:flex;flex-direction:column;gap:14px}
+  h1{font-size:16px;font-weight:600;letter-spacing:.02em}
+  .clock{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:4px}
+
+  .status-card{
+    border-radius:16px; padding:22px 20px;
+    border:1px solid var(--border); background:var(--card);
+    transition:background .3s,border-color .3s;
+  }
+  .status-card.off{background:var(--green-bg);border-color:rgba(34,197,94,.45)}
+  .status-card.peak{background:var(--red-bg);border-color:rgba(239,68,68,.45)}
+  .status-card.loading{background:var(--amber-bg);border-color:rgba(245,158,11,.45)}
+
+  .status-badge{
+    display:inline-block; font-size:22px; font-weight:800;
+    letter-spacing:.04em; padding:4px 14px; border-radius:10px;
+  }
+  .status-badge.off{background:var(--green);color:#04240f}
+  .status-badge.peak{background:var(--red);color:#2a0808}
+  .status-badge.loading{background:var(--amber);color:#2a1a00}
+
+  .status-sub{font-size:13px;color:var(--muted);margin-top:10px}
+  .countdown{margin-top:18px;font-size:13px;color:var(--muted)}
+  .countdown strong{font-size:20px;color:var(--text);font-variant-numeric:tabular-nums;margin-left:6px}
+  .next-time{font-size:12px;color:var(--muted);margin-top:6px;font-variant-numeric:tabular-nums}
+
+  .data-status{
+    font-size:11px; color:var(--muted);
+    display:flex; align-items:center; gap:6px;
+    padding:0 4px;
+  }
+  .data-dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+  .data-dot.live{background:var(--green)}
+  .data-dot.fallback{background:var(--amber)}
+  .data-dot.loading{background:var(--muted)}
+
+  .rules{
+    background:var(--card); border:1px solid var(--border);
+    border-radius:16px; padding:14px 16px;
+    font-size:12px; color:var(--muted); line-height:1.8;
+  }
+  .rules b{color:var(--text)}
+  .rules .note{font-size:11px;opacity:.7;margin-top:4px}
+
+  .cal-card{
+    background:var(--card); border:1px solid var(--border);
+    border-radius:16px; padding:16px;
+  }
+  .cal-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .cal-header button{
+    background:var(--card2); border:1px solid var(--border); color:var(--text);
+    width:30px;height:30px; border-radius:8px; cursor:pointer; font-size:15px; line-height:1;
+  }
+  .cal-header button:hover{background:#252b3b}
+  .month-label{font-size:14px;font-weight:600}
+
+  .cal-dow{
+    display:grid; grid-template-columns:repeat(7,1fr); gap:4px;
+    margin-bottom:6px; font-size:11px; color:var(--muted); text-align:center;
+  }
+  .cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+  .cal-cell{
+    aspect-ratio:1; border-radius:8px;
+    display:flex; align-items:center; justify-content:center;
+    font-size:12px; font-variant-numeric:tabular-nums;
+    background:var(--card2); color:var(--text);
+  }
+  .cal-cell.empty{background:transparent}
+  .cal-cell.full-off{
+    background:var(--green-bg); color:#9ae6b4;
+    border:1px solid rgba(34,197,94,.35);
+  }
+  .cal-cell.makeup{
+    background:var(--amber-bg); color:#fcd34d;
+    border:1px dashed rgba(245,158,11,.55);
+  }
+  .cal-cell.today{
+    outline:2px solid var(--accent); outline-offset:-2px; font-weight:700;
+  }
+
+  .legend{display:flex;gap:14px;margin-top:12px;font-size:11px;color:var(--muted);flex-wrap:wrap}
+  .legend-item{display:flex;align-items:center;gap:5px}
+  .dot{width:11px;height:11px;border-radius:3px;display:inline-block}
+  .dot.off{background:var(--green-bg);border:1px solid rgba(34,197,94,.5)}
+  .dot.work{background:var(--card2);border:1px solid var(--border)}
+  .dot.makeup{background:var(--amber-bg);border:1px dashed rgba(245,158,11,.7)}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header>
+    <h1>DeepSeek Off-Peak 判定</h1>
+    <div class="clock" id="clock">—</div>
+  </header>
+
+  <section class="status-card loading" id="statusCard">
+    <div class="status-badge loading" id="statusBadge">…</div>
+    <div class="status-sub" id="statusSub">祝日データを取得中</div>
+    <div class="countdown">次の切り替えまで<strong id="countdown">—</strong></div>
+    <div class="next-time" id="nextTime"></div>
+  </section>
+
+  <div class="data-status" id="dataStatus">
+    <span class="data-dot loading" id="dataDot"></span>
+    <span id="dataText">祝日データを読み込み中…</span>
+  </div>
+
+  <section class="rules">
+    <div><b>ピーク（通常料金）</b>：平日 <b>10:00–13:00</b> / <b>15:00–19:00</b>（JST）</div>
+    <div><b>オフピーク（半額）</b>：上記以外の時間・週末・中国の法定休日は終日</div>
+    <div class="note">※ 祝日データは国务院公告を自動取得（NateScarlet/holiday-cn）。取得失敗時は内蔵データに切替。</div>
+  </section>
+
+  <section class="cal-card">
+    <div class="cal-header">
+      <button id="prevMonth" aria-label="前月">‹</button>
+      <span class="month-label" id="monthLabel">—</span>
+      <button id="nextMonth" aria-label="翌月">›</button>
+    </div>
+    <div class="cal-dow">
+      <span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span>
+    </div>
+    <div class="cal-grid" id="calGrid"></div>
+    <div class="legend">
+      <span class="legend-item"><i class="dot off"></i>終日オフ</span>
+      <span class="legend-item"><i class="dot work"></i>ピーク時間あり</span>
+      <span class="legend-item"><i class="dot makeup"></i>調休上班</span>
+    </div>
+  </section>
+
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  const DOW = ['日','月','火','水','木','金','土'];
+  const JST_OFFSET = 9 * 3600 * 1000;
+
+  // ---------- 内蔵フォールバックデータ（NateScarlet/holiday-cn 2025-2026） ----------
+  const FALLBACK_DAYS = [
+    // 2025
+    {date:"2025-01-01",isOffDay:true},{date:"2025-01-26",isOffDay:false},{date:"2025-01-28",isOffDay:true},
+    {date:"2025-01-29",isOffDay:true},{date:"2025-01-30",isOffDay:true},{date:"2025-01-31",isOffDay:true},
+    {date:"2025-02-01",isOffDay:true},{date:"2025-02-02",isOffDay:true},{date:"2025-02-03",isOffDay:true},
+    {date:"2025-02-04",isOffDay:true},{date:"2025-02-08",isOffDay:false},
+    {date:"2025-04-04",isOffDay:true},{date:"2025-04-05",isOffDay:true},{date:"2025-04-06",isOffDay:true},
+    {date:"2025-04-27",isOffDay:false},{date:"2025-05-01",isOffDay:true},{date:"2025-05-02",isOffDay:true},
+    {date:"2025-05-03",isOffDay:true},{date:"2025-05-04",isOffDay:true},{date:"2025-05-05",isOffDay:true},
+    {date:"2025-05-31",isOffDay:true},{date:"2025-06-01",isOffDay:true},{date:"2025-06-02",isOffDay:true},
+    {date:"2025-09-28",isOffDay:false},{date:"2025-10-01",isOffDay:true},{date:"2025-10-02",isOffDay:true},
+    {date:"2025-10-03",isOffDay:true},{date:"2025-10-04",isOffDay:true},{date:"2025-10-05",isOffDay:true},
+    {date:"2025-10-06",isOffDay:true},{date:"2025-10-07",isOffDay:true},{date:"2025-10-08",isOffDay:true},
+    // 2026
+    {date:"2026-01-01",isOffDay:true},{date:"2026-01-02",isOffDay:true},{date:"2026-01-03",isOffDay:true},
+    {date:"2026-01-04",isOffDay:false},{date:"2026-02-14",isOffDay:false},{date:"2026-02-15",isOffDay:true},
+    {date:"2026-02-16",isOffDay:true},{date:"2026-02-17",isOffDay:true},{date:"2026-02-18",isOffDay:true},
+    {date:"2026-02-19",isOffDay:true},{date:"2026-02-20",isOffDay:true},{date:"2026-02-21",isOffDay:true},
+    {date:"2026-02-22",isOffDay:true},{date:"2026-02-23",isOffDay:true},{date:"2026-02-28",isOffDay:false},
+    {date:"2026-04-04",isOffDay:true},{date:"2026-04-05",isOffDay:true},{date:"2026-04-06",isOffDay:true},
+    {date:"2026-05-01",isOffDay:true},{date:"2026-05-02",isOffDay:true},{date:"2026-05-03",isOffDay:true},
+    {date:"2026-05-04",isOffDay:true},{date:"2026-05-05",isOffDay:true},{date:"2026-05-09",isOffDay:false},
+    {date:"2026-06-19",isOffDay:true},{date:"2026-06-20",isOffDay:true},{date:"2026-06-21",isOffDay:true},
+    {date:"2026-09-20",isOffDay:false},{date:"2026-09-25",isOffDay:true},{date:"2026-09-26",isOffDay:true},
+    {date:"2026-09-27",isOffDay:true},{date:"2026-10-01",isOffDay:true},{date:"2026-10-02",isOffDay:true},
+    {date:"2026-10-03",isOffDay:true},{date:"2026-10-04",isOffDay:true},{date:"2026-10-05",isOffDay:true},
+    {date:"2026-10-06",isOffDay:true},{date:"2026-10-07",isOffDay:true}
+  ];
+
+  // holidayMap: "YYYY-MM-DD" -> isOffDay (true=休み / false=調休上班)
+  let holidayMap = new Map();
+  let dataSource = 'loading'; // 'live' | 'fallback'
+
+  function pad(n){ return String(n).padStart(2,'0'); }
+
+  function jstParts(date){
+    const d = new Date(date.getTime() + JST_OFFSET);
+    return {
+      y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(),
+      dow: d.getUTCDay(), h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds()
+    };
+  }
+
+  function dateKey(y, m, d){ return y + '-' + pad(m+1) + '-' + pad(d); }
+
+  // 祝日データ取得
+  async function loadHolidays(){
+    const now = new Date();
+    const jst = jstParts(now);
+    const years = [jst.y, jst.y + 1];
+    const map = new Map();
+    let anySuccess = false;
+
+    for (const y of years){
+      try {
+        const res = await fetch(
+          `https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/${y}.json`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        (data.days || []).forEach(d => map.set(d.date, d.isOffDay));
+        anySuccess = true;
+      } catch (e){
+        console.warn('祝日データ取得失敗:', y, e);
+      }
+    }
+
+    if (anySuccess){
+      holidayMap = map;
+      dataSource = 'live';
+    } else {
+      FALLBACK_DAYS.forEach(d => map.set(d.date, d.isOffDay));
+      holidayMap = map;
+      dataSource = 'fallback';
+    }
+    updateDataStatus();
+  }
+
+  function updateDataStatus(){
+    const dot = document.getElementById('dataDot');
+    const txt = document.getElementById('dataText');
+    if (dataSource === 'live'){
+      dot.className = 'data-dot live';
+      txt.textContent = '祝日データ：国务院公告から取得（最新）';
+    } else if (dataSource === 'fallback'){
+      dot.className = 'data-dot fallback';
+      txt.textContent = '祝日データ：内蔵フォールバック（2025–2026）';
+    } else {
+      dot.className = 'data-dot loading';
+      txt.textContent = '祝日データを読み込み中…';
+    }
+  }
+
+  // ---------- 判定ロジック ----------
+  function isFullOffDay(date){
+    const p = jstParts(date);
+    const key = dateKey(p.y, p.m, p.d);
+    if (holidayMap.has(key)) return holidayMap.get(key);
+    return p.dow === 0 || p.dow === 6;
+  }
+
+  function isPeak(date){
+    if (isFullOffDay(date)) return false;
+    const p = jstParts(date);
+    const mins = p.h * 60 + p.mi;
+    return (mins >= 600 && mins < 780) || (mins >= 900 && mins < 1140);
+  }
+
+  function nextSwitch(now){
+    const cur = isPeak(now);
+    let t = Math.floor(now.getTime() / 60000) * 60000 + 60000;
+    for (let i = 0; i < 8 * 24 * 60; i++){
+      if (isPeak(new Date(t)) !== cur) return new Date(t);
+      t += 60000;
+    }
+    return null;
+  }
+
+  function formatDuration(ms){
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    if (h > 0) return h + '時間 ' + m + '分';
+    if (m > 0) return m + '分 ' + s + '秒';
+    return s + '秒';
+  }
+
+  // ---------- カレンダー ----------
+  let calY, calM, lastDayKey = '';
+
+  function renderCal(){
+    document.getElementById('monthLabel').textContent = calY + '年' + (calM + 1) + '月';
+    const grid = document.getElementById('calGrid');
+    grid.innerHTML = '';
+
+    const firstDow = new Date(Date.UTC(calY, calM, 1)).getUTCDay();
+    const daysInMonth = new Date(Date.UTC(calY, calM + 1, 0)).getUTCDate();
+    const today = jstParts(new Date());
+
+    for (let i = 0; i < firstDow; i++){
+      const c = document.createElement('div');
+      c.className = 'cal-cell empty';
+      grid.appendChild(c);
+    }
+
+    for (let d = 1; d <= daysInMonth; d++){
+      const dow = new Date(Date.UTC(calY, calM, d)).getUTCDay();
+      const key = dateKey(calY, calM, d);
+      const isOff = holidayMap.has(key) ? holidayMap.get(key) : (dow === 0 || dow === 6);
+      const isMakeup = holidayMap.has(key) && holidayMap.get(key) === false;
+      const isToday = calY === today.y && calM === today.m && d === today.d;
+
+      const c = document.createElement('div');
+      let cls = 'cal-cell';
+      if (isOff) cls += ' full-off';
+      else if (isMakeup) cls += ' makeup';
+      if (isToday) cls += ' today';
+      c.className = cls;
+      c.textContent = d;
+      grid.appendChild(c);
+    }
+  }
+
+  document.getElementById('prevMonth').addEventListener('click', function(){
+    calM--; if (calM < 0){ calM = 11; calY--; } renderCal();
+  });
+  document.getElementById('nextMonth').addEventListener('click', function(){
+    calM++; if (calM > 11){ calM = 0; calY++; } renderCal();
+  });
+
+  // ---------- メインループ ----------
+  function tick(){
+    const now = new Date();
+    const p = jstParts(now);
+
+    document.getElementById('clock').textContent =
+      p.y + '年' + (p.m + 1) + '月' + p.d + '日（' + DOW[p.dow] + '） ' +
+      pad(p.h) + ':' + pad(p.mi) + ':' + pad(p.s) + ' JST';
+
+    if (dataSource === 'loading'){
+      // 読み込み中はそのまま待機
+    } else {
+      const peak = isPeak(now);
+      const card  = document.getElementById('statusCard');
+      const badge = document.getElementById('statusBadge');
+      const sub   = document.getElementById('statusSub');
+
+      if (peak){
+        card.className = 'status-card peak';
+        badge.className = 'status-badge peak';
+        badge.textContent = 'PEAK';
+        sub.textContent = '通常料金（割引なし）';
+      } else {
+        card.className = 'status-card off';
+        badge.className = 'status-badge off';
+        badge.textContent = 'OFF-PEAK';
+        sub.textContent = '半額料金で利用できます';
+      }
+
+      const sw = nextSwitch(now);
+      if (sw){
+        document.getElementById('countdown').textContent =
+          formatDuration(sw.getTime() - now.getTime());
+
+        const sp = jstParts(sw);
+        const nextPeak = isPeak(sw);
+        let label = '次: ' + (nextPeak ? 'PEAK 開始' : 'OFF-PEAK 開始') +
+                    ' — ' + pad(sp.h) + ':' + pad(sp.mi);
+        if (sp.y !== p.y || sp.m !== p.m || sp.d !== p.d){
+          label += '（' + (sp.m + 1) + '/' + sp.d + '）';
+        }
+        document.getElementById('nextTime').textContent = label;
+      }
+    }
+
+    const todayKey = dateKey(p.y, p.m, p.d);
+    if (todayKey !== lastDayKey){
+      lastDayKey = todayKey;
+      renderCal();
+    }
+  }
+
+  // 初期化
+  (async function init(){
+    const p = jstParts(new Date());
+    calY = p.y; calM = p.m;
+    renderCal();
+
+    await loadHolidays();
+
+    // データ取得完了後に状態を更新
+    tick();
+    setInterval(tick, 1000);
+  })();
+
+})();
+</script>
+</body>
+</html>
